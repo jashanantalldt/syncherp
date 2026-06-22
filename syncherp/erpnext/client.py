@@ -109,7 +109,27 @@ class ERPNextClient:
                 break
             start += page_size
 
-    def iter_masters(self, doctype: str, *, modified_after: str | None = None):
+    def count_docs(self, doctype: str, *, filters: list | None = None) -> int:
+        total = 0
+        start = 0
+        page_size = 100
+        while True:
+            batch = self.list_docs(
+                doctype,
+                filters=filters,
+                fields=["name"],
+                start=start,
+                limit=page_size,
+            )
+            if not batch:
+                break
+            total += len(batch)
+            if len(batch) < page_size:
+                break
+            start += page_size
+        return total
+
+    def iter_masters(self, doctype: str, *, modified_after: str | None = None, order_by: str = "modified asc"):
         filters: list[list[Any]] = []
         if modified_after:
             filters.append(["modified", ">", modified_after])
@@ -121,6 +141,7 @@ class ERPNextClient:
                 doctype,
                 filters=filters or None,
                 fields=["name", "modified"],
+                order_by=order_by,
                 start=start,
                 limit=page_size,
             )
@@ -131,6 +152,10 @@ class ERPNextClient:
             if len(rows) < page_size:
                 break
             start += page_size
+
+    def iter_accounts(self, *, modified_after: str | None = None):
+        """Accounts in tree order (parents before children) for Tally."""
+        yield from self.iter_masters("Account", modified_after=modified_after, order_by="lft asc")
 
     def get_company_gstin(self, company: str) -> str:
         if not company:

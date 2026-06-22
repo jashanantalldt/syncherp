@@ -15,7 +15,20 @@ class SyncResult:
     success: int = 0
     failed: int = 0
     skipped: int = 0
+    fetched: int = 0
     errors: list[str] = field(default_factory=list)
+    details: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    def note(self, doctype: str, *, fetched: int = 0, success: int = 0, failed: int = 0, skipped: int = 0):
+        bucket = self.details.setdefault(doctype, {"fetched": 0, "success": 0, "failed": 0, "skipped": 0})
+        bucket["fetched"] += fetched
+        bucket["success"] += success
+        bucket["failed"] += failed
+        bucket["skipped"] += skipped
+        self.fetched += fetched
+        self.success += success
+        self.failed += failed
+        self.skipped += skipped
 
 
 class SyncEngine:
@@ -43,10 +56,10 @@ class SyncEngine:
         self.store.log(doctype, name, action, status, message)
         return success, message
 
-    def sync_master_doc(self, doctype: str, doc: dict) -> tuple[bool, str]:
+    def sync_master_doc(self, doctype: str, doc: dict, *, force: bool = False) -> tuple[bool, str]:
         name = doc.get("name", "")
         modified = doc.get("modified", "")
-        if self.store.is_already_synced(doctype, name, modified):
+        if not force and self.store.is_already_synced(doctype, name, modified):
             return True, "Already synced"
 
         body = build_master_xml(self.ctx, doctype, doc)
@@ -67,33 +80,57 @@ class SyncEngine:
             self.store.mark_synced(doctype, name, modified)
         return success, message
 
-    def sync_masters(self, doctypes: list[str] | None = None) -> SyncResult:
+    def sync_masters(self, doctypes: list[str] | None = None, *, full: bool = False, force: bool = False) -> SyncResult:
         result = SyncResult()
         for doctype in doctypes or self.settings.master_doctypes:
-            last_modified = self.store.get_last_modified(doctype)
-            max_modified = last_modified
+            last_modified = None if full else self.store.get_last_modified(doctype)
+            max_modified_success = last_modified
 
-            for doc in self.erp.iter_masters(doctype, modified_after=last_modified):
+            try:
+                iterator = (
+                    self.erp.iter_accounts(modified_after=last_modified)
+                    if doctype == "Account"
+                    else self.erp.iter_masters(doctype, modified_after=last_modified)
+                )
+            except Exception as exc:
+                result.errors.append(f"{doctype}: cannot fetch from ERPNext — {exc}")
+                result.note(doctype, failed=1)
+                continue
+
+            for doc in iterator:
                 name = doc.get("name", "")
                 try:
-                    ok, msg = self.sync_master_doc(doctype, doc)
+                    ok, msg = self.sync_master_doc(doctype, doc, force=force or full)
                     if msg == "Already synced":
-                        result.skipped += 1
+                        result.note(doctype, fetched=1, skipped=1)
                     elif ok:
-                        result.success += 1
+                        result.note(doctype, fetched=1, success=1)
+                        doc_modified = doc.get("modified")
+                        if doc_modified and (not max_modified_success or doc_modified > max_modified_success):
+                            max_modified_success = doc_modified
                     else:
-                        result.failed += 1
+                        result.note(doctype, fetched=1, failed=1)
                         result.errors.append(f"{doctype} {name}: {msg}")
                 except Exception as exc:
-                    result.failed += 1
+                    result.note(doctype, fetched=1, failed=1)
                     result.errors.append(f"{doctype} {name}: {exc}")
 
-                doc_modified = doc.get("modified")
-                if doc_modified and (not max_modified or doc_modified > max_modified):
-                    max_modified = doc_modified
+            if max_modified_success and max_modified_success != last_modified:
+                self.store.set_last_modified(doctype, max_modified_success)
 
-            if max_modified and max_modified != last_modified:
-                self.store.set_last_modified(doctype, max_modified)
+            bucket = result.details.get(doctype, {})
+            if bucket.get("fetched", 0) == 0:
+                try:
+                    total = self.erp.count_docs(doctype)
+                    if total == 0:
+                        result.errors.append(f"{doctype}: no records in ERPNext")
+                    elif not full and last_modified:
+                        result.errors.append(
+                            f"{doctype}: 0 changed since last sync ({total} total in ERPNext). "
+                            f"Use --full to re-sync all."
+                        )
+                except Exception as exc:
+                    result.errors.append(f"{doctype}: {exc}")
 
         return result
 
@@ -139,11 +176,22 @@ class SyncEngine:
 
         return result
 
-    def sync_one(self, doctype: str, name: str) -> tuple[bool, str]:
+    def sync_one(self, doctype: str, name: str, *, force: bool = False) -> tuple[bool, str]:
         doc = self.erp.get_doc(doctype, name)
         if doctype in self.settings.master_doctypes:
-            return self.sync_master_doc(doctype, doc)
+            return self.sync_master_doc(doctype, doc, force=force)
         return self.sync_voucher_doc(doctype, doc)
+
+    def get_status(self) -> dict:
+        status = {"cursors": {}, "synced_counts": {}, "recent_errors": []}
+        for doctype in self.settings.master_doctypes + self.settings.transaction_doctypes:
+            status["cursors"][doctype] = self.store.get_last_modified(doctype)
+        status["synced_counts"] = self.store.count_synced_by_doctype()
+        status["recent_errors"] = self.store.recent_failures(limit=10)
+        return status
+
+    def reset_cursors(self, doctypes: list[str] | None = None) -> None:
+        self.store.reset_state(doctypes)
 
     def run_once(self, *, masters: bool = True, transactions: bool = True) -> dict[str, SyncResult]:
         output: dict[str, SyncResult] = {}

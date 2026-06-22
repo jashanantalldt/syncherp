@@ -89,6 +89,31 @@ def build_stock_group_xml(group_name: str, parent: str = "Primary") -> str:
     return tostring(group)
 
 
+def build_group_xml(name: str, parent_group: str) -> str:
+    group = el("GROUP", NAME=name, ACTION="Create")
+    sub(group, "NAME", name)
+    sub(group, "PARENT", parent_group)
+    return tostring(group)
+
+
+def resolve_account_parent(ctx: SyncContext, doc: dict) -> str:
+    parent_id = get_field(doc, "parent_account")
+    if not parent_id:
+        return "Primary"
+
+    if ctx.erp:
+        try:
+            parent = ctx.erp.get_doc("Account", parent_id)
+            return get_field(parent, "account_name") or parent_id
+        except Exception:
+            pass
+
+    # Fallback: strip company suffix e.g. "Cash In Hand - FSPL" → not ideal
+    if " - " in parent_id:
+        return parent_id.rsplit(" - ", 1)[0]
+    return parent_id
+
+
 def build_godown_xml(warehouse_name: str) -> str:
     godown = el("GODOWN", NAME=warehouse_name, ACTION="Create")
     sub(godown, "NAME", warehouse_name)
@@ -415,8 +440,16 @@ VOUCHER_TYPE_MAP = {
 
 def build_master_xml(ctx: SyncContext, doctype: str, doc: dict) -> str:
     if doctype == "Account":
-        group = map_account_group(ctx, doc)
-        return build_ledger_xml(ctx, get_field(doc, "account_name") or get_field(doc, "name"), group)
+        account_name = get_field(doc, "account_name") or get_field(doc, "name")
+        parent_name = resolve_account_parent(ctx, doc)
+        if get_field(doc, "is_group"):
+            return build_group_xml(account_name, parent_name)
+        parent_group = parent_name
+        if not get_field(doc, "is_group") and parent_name:
+            parent_group = parent_name
+        elif get_field(doc, "account_type"):
+            parent_group = map_account_group(ctx, doc)
+        return build_ledger_xml(ctx, account_name, parent_group)
 
     if doctype == "Customer":
         name = get_field(doc, "customer_name") or get_field(doc, "name")

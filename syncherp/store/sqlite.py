@@ -98,5 +98,32 @@ class SyncStore:
         )
         self.conn.commit()
 
+    def count_synced_by_doctype(self) -> dict[str, int]:
+        rows = self.conn.execute(
+            "SELECT doctype, COUNT(*) AS cnt FROM synced_docs GROUP BY doctype"
+        ).fetchall()
+        return {row["doctype"]: row["cnt"] for row in rows}
+
+    def recent_failures(self, limit: int = 10) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT doctype, name, message, synced_at FROM sync_log
+            WHERE status = 'Failed'
+            ORDER BY synced_at DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def reset_state(self, doctypes: list[str] | None = None) -> None:
+        if doctypes:
+            for doctype in doctypes:
+                self.conn.execute("DELETE FROM sync_state WHERE doctype = ?", (doctype,))
+                self.conn.execute("DELETE FROM synced_docs WHERE doctype = ?", (doctype,))
+        else:
+            self.conn.execute("DELETE FROM sync_state")
+            self.conn.execute("DELETE FROM synced_docs")
+        self.conn.commit()
+
     def close(self) -> None:
         self.conn.close()
