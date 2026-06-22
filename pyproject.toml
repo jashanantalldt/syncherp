@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "syncherp"
+version = "1.0.0"
+description = "Standalone agent: sync ERPNext to Tally Prime via REST API + XML"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "requests>=2.28.0",
+    "PyYAML>=6.0",
+]
+
+[project.scripts]
+syncherp = "syncherp.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["syncherp*"]

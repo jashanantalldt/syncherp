@@ -1,0 +1,44 @@
+# ERPNext (cloud or self-hosted — must be reachable from this machine)
+erpnext_url: "https://your-site.frappe.cloud"
+erpnext_api_key: "your_api_key"
+erpnext_api_secret: "your_api_secret"
+
+# Tally Prime (local — no public access needed)
+tally_host: "127.0.0.1"
+tally_port: 9000
+tally_company: "Your Company Name"
+
+# India GST (India Compliance fields from ERPNext API)
+company_gstin: "27AAAAA0000A1Z5"
+enable_gst: true
+default_godown: "Main Location"
+
+# Agent
+sync_interval_minutes: 15
+request_timeout: 60
+db_path: "data/syncherp.db"
+
+# Optional: override account type → Tally group mapping
+account_group_mapping:
+  Asset: "Current Assets"
+  Liability: "Current Liabilities"
+  Equity: "Capital Account"
+  Income: "Sales Accounts"
+  Expense: "Indirect Expenses"
+
+# Doctypes to sync (defaults shown)
+master_doctypes:
+  - Account
+  - Customer
+  - Supplier
+  - Item
+  - Warehouse
+
+transaction_doctypes:
+  - Sales Invoice
+  - Purchase Invoice
+  - Payment Entry
+  - Journal Entry
+  - Delivery Note
+  - Purchase Receipt
+  - Stock Entry
